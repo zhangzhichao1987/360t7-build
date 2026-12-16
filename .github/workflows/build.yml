@@ -1,0 +1,74 @@
+name: Build 360T7 (OpenClash + mwan3 + vnt)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+  schedule:
+    # 每周自动构建一次（周日 16:00 UTC = 北京时间周一 00:00）
+    - cron: '0 16 * * 0'
+
+env:
+  REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x
+  REPO_BRANCH: openwrt-21.02
+  CONFIG_FILE: config/360t7-108m.config
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev \
+            python3 python3-distutils python3-setuptools rsync unzip zlib1g-dev \
+            file wget curl
+
+      - name: Clone source code
+        run: |
+          git clone --depth=1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
+
+      - name: Apply DIY scripts & config
+        run: |
+          cd openwrt
+          chmod +x ../diy-part1.sh ../diy-part2.sh
+          ../diy-part1.sh
+          ../diy-part2.sh
+          cp -f ../$CONFIG_FILE .config
+
+      - name: Update & install feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Generate config & download sources
+        run: |
+          cd openwrt
+          make defconfig
+          make download -j8 || make download -j8
+
+      - name: Compile firmware
+        run: |
+          cd openwrt
+          make -j$(nproc) V=s || make -j1 V=s
+
+      - name: List artifacts & checksums
+        run: |
+          cd openwrt
+          echo "==== 产物列表 ===="
+          ls -lh bin/targets/mediatek/mt7981/
+          echo "==== SHA256 ===="
+          sha256sum bin/targets/mediatek/mt7981/*.bin || true
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: 360T7-108M-OpenClash-mwan3-vnt
+          path: openwrt/bin/targets/mediatek/mt7981/
+          if-no-files-found: error
